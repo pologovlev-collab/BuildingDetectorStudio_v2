@@ -1,0 +1,50 @@
+{
+    "version": 3,
+
+    "configurePresets": [
+        {
+            "name": "base",
+            "hidden": true,
+            "generator": "Visual Studio 18 2026",
+            "architecture": "x64",
+            "environment": {
+                "TORCH_INSTALL_PREFIX": null
+            },
+            "cacheVariables": {
+                "OpenCV_DIR": "C:/libs/opencv/build",
+                "Qt6_DIR": "C:/Qt/6.12.0/msvc2022_64/lib/cmake/Qt6"
+            }
+        },
+        {
+            "name": "local-cpu",
+            "inherits": "base",
+            "binaryDir": "${sourceDir}/build/qt",
+            "cacheVariables": {
+                "Torch_DIR": "C:/libs/libtorch/share/cmake/Torch"
+            }
+        },
+        {
+            "name": "local-cuda",
+            "inherits": "base",
+            "binaryDir": "${sourceDir}/build/cuda",
+            "cacheVariables": {
+                "Torch_DIR": "C:/libs/libtorch_cuda/share/cmake/Torch"
+            }
+        }
+    ],
+
+    "buildPresets": [
+        {
+            "name": "local-cpu",
+            "configurePreset": "local-cpu",
+            "configuration": "Release",
+            "jobs": 2
+        },
+        {
+            "name": "local-cuda",
+            "configurePreset": "local-cuda",
+            "configuration": "Release",
+            "jobs": 2
+        }
+    ]
+}
