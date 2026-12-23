@@ -7,49 +7,15 @@
 #include <stdexcept>
 #include <cmath>
 
-std::vector<BuildingCandidate> extractBuildings(const cv::Mat &mask, double minArea) {
-    if (!std::isfinite(minArea) || minArea < 0.0) {
-        throw std::invalid_argument("minArea must be a non-negative finite value.");
-    }
-    if (mask.empty() || mask.type() != CV_8UC1) {
-        throw std::invalid_argument("Input mask must be a non-empty single-channel 8-bit image.");
-    }
-
-    std::vector<std::vector<cv::Point>> contours;
-
-    cv::findContours(mask, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
-
-    std::vector<BuildingCandidate> buildings;
-
-    for (const std::vector<cv::Point> &contour : contours) {
-        if (contour.size() < 3) {
-            continue;
-        }
-
-        BuildingCandidate building;
-        building.area = cv::contourArea(contour);
-
-        if (building.area < minArea || building.area <= 0.0) {
-            continue;
-        }
-        building.contour = contour;
+namespace {
+    void measureBuilding(BuildingCandidate &building) {
+        const std::vector<cv::Point> &contour = building.contour;
         building.perimeter = cv::arcLength(contour, true);
         building.boundingBox = cv::boundingRect(contour);
         const cv::Rect &bbox = building.boundingBox;
-        if (building.perimeter <= 0.0 || building.boundingBox.width <= 0 || building.boundingBox.height <= 0) {
-            continue;
-        }
-        building.id = static_cast<int>(buildings.size()) + 1;
         building.aspectRatio = static_cast<double>(bbox.width) / bbox.height;
         building.compactness = 4.0 * std::numbers::pi * building.area / (building.perimeter * building.perimeter);
-        building.extent = building.area / bbox.area();
-
-        double epsilon = std::min(0.01 * building.perimeter, 5.0);
-
-        cv::approxPolyDP(contour, building.polygon, epsilon, true);
-        if (building.polygon.size() < 3 || cv::contourArea(building.polygon) <= 0.0) {
-            building.polygon = contour;
-        }
+        building.extent = building.area / (static_cast<double>(bbox.width) * bbox.height);
 
         std::vector<cv::Point> hull;
         cv::convexHull(contour, hull);
@@ -67,7 +33,42 @@ std::vector<BuildingCandidate> extractBuildings(const cv::Mat &mask, double minA
             building.center.x = bbox.x + bbox.width / 2.0;
             building.center.y = bbox.y + bbox.height / 2.0;
         }
+    }
 
+    void simplifyContour(BuildingCandidate &building) {
+        const std::vector<cv::Point> &contour = building.contour;
+        double epsilon = std::min(0.01 * building.perimeter, 5.0);
+
+        cv::approxPolyDP(contour, building.polygon, epsilon, true);
+        if (building.polygon.size() < 3 || cv::contourArea(building.polygon) <= 0.0) {
+            building.polygon = contour;
+        }
+    }
+}
+
+std::vector<BuildingCandidate> extractBuildings(const cv::Mat &mask, double minArea) {
+    if (!std::isfinite(minArea) || minArea < 0.0) {
+        throw std::invalid_argument("minArea must be a non-negative finite value.");
+    }
+    if (mask.empty() || mask.type() != CV_8UC1) {
+        throw std::invalid_argument("Input mask must be a non-empty single-channel 8-bit image.");
+    }
+
+    std::vector<std::vector<cv::Point>> contours;
+    cv::findContours(mask, contours, cv::RETR_EXTERNAL, cv::CHAIN_APPROX_SIMPLE);
+
+    std::vector<BuildingCandidate> buildings;
+    for (std::vector<cv::Point> &contour : contours) {
+        double area = cv::contourArea(contour);
+        if (area <= 0.0 || area < minArea)
+            continue;
+
+        BuildingCandidate building;
+        building.id = static_cast<int>(buildings.size()) + 1;
+        building.area = area;
+        building.contour = std::move(contour);
+        measureBuilding(building);
+        simplifyContour(building);
         buildings.push_back(std::move(building));
     }
     return buildings;

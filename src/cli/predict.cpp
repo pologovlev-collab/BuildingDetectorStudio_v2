@@ -52,6 +52,15 @@ void saveImage(const fs::path &path, const cv::Mat &image) {
         throw std::runtime_error("Cannot save image: " + path.string());
 }
 
+void savePrediction(const cv::Mat &image, const AnalysisResult &result) {
+    const fs::path dir = "outputs/predictions";
+    fs::create_directories(dir);
+    saveImage(dir / "mask.png", result.mask);
+    saveImage(dir / "overlay.png", result.overlay);
+    saveImage(dir / "original.png", image);
+    exportBuildingsJson(result.buildings, image.size(), (dir / "buildings.json").string());
+}
+
 int main(int argc, char* argv[]) {
     try {
         if (argc < 3 || argc > 10)
@@ -59,18 +68,14 @@ int main(int argc, char* argv[]) {
 
         bool useCuda = argc > 3 && choice(argv[3], "cuda", "cpu");
         AnalysisConfig config = readSettings(argc, argv);
+
         cv::Mat image = cv::imread(argv[2], cv::IMREAD_COLOR);
         if (image.empty())
             throw std::runtime_error("Cannot load image: " + std::string(argv[2]));
+
         Predictor predictor(argv[1], useCuda, config.useBatchNorm);
         AnalysisResult result = analyzeImage(predictor, image, config);
-
-        const fs::path dir = "outputs/predictions";
-        fs::create_directories(dir);
-        saveImage(dir / "mask.png", result.mask);
-        saveImage(dir / "overlay.png", result.overlay);
-        saveImage(dir / "original.png", image);
-        exportBuildingsJson(result.buildings, image.size(), (dir / "buildings.json").string());
+        savePrediction(image, result);
 
         std::cout << "Image size: " << image.cols << "x" << image.rows << '\n'
                   << "Device: " << (useCuda ? "cuda" : "cpu") << '\n'

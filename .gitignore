@@ -18,3 +18,8 @@ prepare_datasets_v4.py
 training_v3_dice.log
 backups/
 *.csv
+*.typ
+photo/
+images/
+*.pdf
+report/

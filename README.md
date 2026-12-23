@@ -82,3 +82,16 @@ cmake --build --preset local-cpu
 - src/inference — прогноз по тайлам и объединение результатов.
 - src/analysis — обработка маски, контуры, геометрия и экспорт JSON.
 - src/gui — запуск Qt, интерфейс QML и контроллер анализа.
+
+## Веса моделей
+
+Скачать обученные модели можно в разделе
+[Releases](https://github.com/pologovlev-collab/BuildingDetectorStudio_v2/releases).
+
+Архив BDS_weights.zip необходимо распаковать в корень проекта
+с сохранением структуры каталогов.
+
+- models/bds_unet_v1.pt — первая версия U-Net.
+- outputs/mixed_v3_dice/unet_best.pt — улучшенная версия U-Net
+  с Batch Normalization.
+- outputs/mixed_v3_dice/metrics.csv — результаты обучения за 40 эпох.

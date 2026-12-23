@@ -30,37 +30,41 @@ int positiveNumber(const std::string& text) {
     return value;
 }
 
+TrainConfig readTrainConfig(int argc, char* argv[]) {
+    TrainConfig config;
+
+    for (int i = 1; i < argc; ++i) {
+        std::string arg = argv[i];
+        if (arg == "--smoke") config.smoke = true;
+        else if (arg == "--resume") config.resume = true;
+        else if (arg == "--adaptive") config.adaptive = true;
+        else if (i + 1 == argc) throw std::invalid_argument("Missing value for " + arg);
+        else if (arg == "--output") config.output = argv[++i];
+        else if (arg == "--epochs") config.epochs = positiveNumber(argv[++i]);
+        else if (arg == "--batch-size") config.batchSize = positiveNumber(argv[++i]);
+        else if (arg == "--stop-after") config.stopAfter = positiveNumber(argv[++i]);
+        else throw std::invalid_argument("Unknown option: " + arg);
+    }
+
+    if (config.stopAfter && !config.smoke)
+        throw std::invalid_argument("--stop-after requires --smoke");
+    if (!config.epochs)
+        config.epochs = config.smoke ? 2 : 40;
+    if (config.output.empty())
+        config.output = config.smoke ? "outputs/simple_smoke" : "outputs/simple_train";
+    return config;
+}
+
 int main(int argc, char* argv[]) {
     try {
-        TrainConfig config;
-        
-        for (int i = 1; i < argc; ++i) {
-            std::string arg = argv[i];
-            if (arg == "--smoke") config.smoke = true;
-            else if (arg == "--resume") config.resume = true;
-            else if (arg == "--adaptive") config.adaptive = true;
-            else if (i + 1 == argc) throw std::invalid_argument("Missing value for " + arg);
-            else if (arg == "--output") config.output = argv[++i];
-            else if (arg == "--epochs") config.epochs = positiveNumber(argv[++i]);
-            else if (arg == "--batch-size") config.batchSize = positiveNumber(argv[++i]);
-            else if (arg == "--stop-after") config.stopAfter = positiveNumber(argv[++i]);
-            else throw std::invalid_argument("Unknown option: " + arg);
-        }
-        
-        if (config.stopAfter && !config.smoke) throw std::invalid_argument("--stop-after requires --smoke");
-    
-        if (!config.epochs) config.epochs = config.smoke ? 2 : 40;
-        
-        if (config.output.empty()) config.output = config.smoke ? "outputs/simple_smoke" : "outputs/simple_train";
-
+        TrainConfig config = readTrainConfig(argc, argv);
         const std::filesystem::path root = "data/prepared";
-        
         std::vector<TileSample> train = readSplit(root / "train", config.smoke);
         std::vector<TileSample> val = readSplit(root / "val", config.smoke);
         trainModel(train, val, config);
-
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;
     }
 }
+

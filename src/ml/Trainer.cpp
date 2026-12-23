@@ -117,86 +117,104 @@ namespace {
         adam.load(optimizer);
         return p;
     }
-}
 
-void trainModel(const std::vector<TileSample> &train, const std::vector<TileSample> &val, const TrainConfig &config) {
-    const fs::path &dir = config.output;
-    TORCH_CHECK(config.resume || !fs::exists(dir) || fs::is_empty(dir), "Use --resume or a new output");
-    fs::create_directories(dir);
-    fs::path checkpoint = dir / "checkpoint.pt";
+    struct TrainingRun {
+        const TrainConfig &config;
+        std::string id;
+        TrainingProgress progress;
+        int steps = 0;
+    };
 
-    size_t batchSize = config.batchSize;
-    std::ostringstream id;
-    id << train.size() << '-' << val.size() << '-' << batchSize << '-' << config.smoke << '-' << config.adaptive;
-    id << '-' << fs::last_write_time("data/prepared/manifest.csv").time_since_epoch().count();
-    
-    torch::manual_seed(42);
-    BDSUnet model(true);
-    model->to(trainingDevice());
+    std::string trainingId(size_t trainSize, size_t valSize, const TrainConfig &config) {
+        std::ostringstream id;
+        id << trainSize << '-' << valSize << '-' << config.batchSize << '-'
+           << config.smoke << '-' << config.adaptive << '-'
+           << fs::last_write_time("data/prepared/manifest.csv").time_since_epoch().count();
+        return id.str();
+    }
 
-    TrainingProgress p;
-    if (config.adaptive)
-        p.lr = 0.0005;
-    torch::optim::Adam adam(model->parameters(), torch::optim::AdamOptions(p.lr));
-
-    if (config.resume)
-        p = restore(checkpoint, model, adam, id.str());
-    TORCH_CHECK(p.next <= train.size() && p.epoch <= config.epochs, "Invalid progress");
-
-    int steps = 0;
-
-    while (p.epoch < config.epochs) {
+    bool trainEpoch(BDSUnet &model, torch::optim::Adam &adam, std::vector<TileSample> samples, TrainingRun &run) {
+        TrainingProgress &p = run.progress;
         model->train();
-        for (auto &group : adam.param_groups())
+        for (torch::optim::OptimizerParamGroup &group : adam.param_groups())
             group.options().set_lr(p.lr);
 
-        std::vector<TileSample> samples = train;
         std::shuffle(samples.begin(), samples.end(), std::mt19937(42 + p.epoch));
         std::cout << "Epoch " << p.epoch + 1 << " | start " << p.next << " | lr " << p.lr << std::endl;
 
         while (p.next < samples.size()) {
-            size_t end = std::min(p.next + batchSize, samples.size());
-            std::size_t seed = 42 + p.epoch * samples.size() + p.next;
-
+            size_t end = std::min(p.next + run.config.batchSize, samples.size());
+            size_t seed = 42 + p.epoch * samples.size() + p.next;
             TrainingBatch batch = loadBatch(samples, p.next, end, true, seed);
             p.lossSum += trainBatch(model, adam, batch) * (end - p.next);
             p.next = end;
-            ++steps;
+            ++run.steps;
 
-            if (steps % 500 == 0 || steps == config.stopAfter) {
-                saveCheckpoint(checkpoint, model, adam, p, id.str());
+            bool stop = run.steps == run.config.stopAfter;
+            if (run.steps % 500 == 0 || stop) {
+                saveCheckpoint(run.config.output / "checkpoint.pt", model, adam, p, run.id);
                 std::cout << "Saved at " << p.next << '/' << samples.size() << std::endl;
-                if (steps == config.stopAfter)
-                    return;
             }
+            if (stop)
+                return false;
         }
+        return true;
+    }
 
-        ValidationResult result = validate(model, val, batchSize);
+    void finishEpoch(BDSUnet &model, torch::optim::Adam &adam, TrainingRun &run, const ValidationResult &result) {
+        TrainingProgress &p = run.progress;
+        const fs::path &dir = run.config.output;
         TORCH_CHECK(std::isfinite(result.loss) && std::isfinite(result.dice), "Invalid validation");
 
         ++p.epoch;
         std::ostringstream row;
-        row << std::setprecision(12) << p.epoch << ',' << p.lossSum / train.size() << ',' << result.loss << ','
+        row << std::setprecision(12) << p.epoch << ',' << p.lossSum / p.next << ',' << result.loss << ','
             << result.dice << ',' << result.iou << ',' << p.lr << '\n';
         p.history += row.str();
-
         p.next = 0;
-
         p.lossSum = 0;
+
         torch::save(model, (dir / "unet_last.pt").string());
         if (result.dice > p.bestDice) {
             p.bestDice = result.dice;
             torch::save(model, (dir / "unet_best.pt").string());
         }
 
-        if (config.adaptive)
+        if (run.config.adaptive)
             p.updateRate(result.dice);
 
-        saveCheckpoint(checkpoint, model, adam, p, id.str());
-
+        saveCheckpoint(dir / "checkpoint.pt", model, adam, p, run.id);
         std::ofstream csv(dir / "metrics.csv");
         TORCH_CHECK(csv << p.history << std::flush, "Cannot write metrics");
 
         std::cout << "Dice " << result.dice << " | IoU " << result.iou << std::endl;
+    }
+}
+
+void trainModel(const std::vector<TileSample> &train, const std::vector<TileSample> &val, const TrainConfig &config) {
+    const fs::path &dir = config.output;
+    TORCH_CHECK(config.resume || !fs::exists(dir) || fs::is_empty(dir), "Use --resume or a new output");
+    fs::create_directories(dir);
+
+    torch::manual_seed(42);
+    BDSUnet model(true);
+    model->to(trainingDevice());
+
+    TrainingRun run{config, trainingId(train.size(), val.size(), config), {}};
+    TrainingProgress &p = run.progress;
+    if (config.adaptive)
+        p.lr = 0.0005;
+    torch::optim::Adam adam(model->parameters(), torch::optim::AdamOptions(p.lr));
+
+    if (config.resume)
+        p = restore(dir / "checkpoint.pt", model, adam, run.id);
+    TORCH_CHECK(p.next <= train.size() && p.epoch <= config.epochs, "Invalid progress");
+
+    while (p.epoch < config.epochs) {
+        if (!trainEpoch(model, adam, train, run))
+            return;
+
+        ValidationResult result = validate(model, val, config.batchSize);
+        finishEpoch(model, adam, run, result);
     }
 }
